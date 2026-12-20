@@ -15,7 +15,7 @@ type ClientHandler struct {
 func (handler *ClientHandler) SendPing(ctx context.Context, target string) (ResultRespone, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", target, http.NoBody)
 	if err != nil {
-		return ResultRespone{}, fmt.Errorf("gagal membaut request, msg_err: %v", err)
+		return ResultRespone{}, fmt.Errorf("gagal membuat request baru, msg_err: %v", err)
 	}
 	s := time.Now()
 	resp, err := handler.inner.Do(req)
