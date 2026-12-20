@@ -1,7 +1,9 @@
 package repository
 
+import "time"
+
 type ModelUrl struct {
-	ID         int
-	Url        string
-	Latensi_ms int64
+	ID       int
+	Url      string
+	CreateAt time.Time
 }
