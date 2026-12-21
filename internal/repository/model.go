@@ -3,7 +3,7 @@ package repository
 import "time"
 
 type ModelUrl struct {
-	ID       int
+	ID       int64
 	Url      string
 	CreateAt time.Time
 }
