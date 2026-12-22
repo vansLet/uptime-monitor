@@ -4,7 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
+	"sync"
+	"time"
 )
 
 const TABLE_NAME = "target_url"
@@ -18,13 +21,10 @@ const TABLE_TARGET_URL = `
 	);
 `
 
-var ErrUrlNotFound = errors.New("target url not found")
-var ErrUrlExists = errors.New("target url exists")
-
 type RespositoryUrl interface {
 	AddUrl(ctx context.Context, new ModelUrl) (ModelUrl, error)
 
-	DeleteUrl(ctx context.Context, id int) (old ModelUrl, err error)
+	DeleteUrl(ctx context.Context, id int64) (old ModelUrl, err error)
 
 	GetAll(ctx context.Context) []ModelUrl
 }
@@ -38,6 +38,15 @@ func (db *UrlDB) RepositoryUrl() RespositoryUrl {
 	return db
 }
 
+func (db *UrlDB) WithCache() RespositoryUrl {
+	db.sLog.Info("repository with cache enable")
+	return &RepositoryWithCache{
+		mtx:   &sync.Mutex{},
+		cache: make(map[int64]ModelUrl, 50),
+		db:    db,
+	}
+}
+
 func (db *UrlDB) AddUrl(ctx context.Context, new ModelUrl) (ModelUrl, error) {
 	query := `INSERT INTO target_url(url) VALUES ($1) RETURNING id, created_at;`
 	r := ModelUrl{
@@ -46,14 +55,18 @@ func (db *UrlDB) AddUrl(ctx context.Context, new ModelUrl) (ModelUrl, error) {
 
 	err := db.db.QueryRowContext(ctx, query, new.Url).Scan(&r.ID, &r.CreateAt)
 	if err != nil {
-		db.sLog.Error("repository-url-AddUrl error", "msg_err", err)
-		return new, err
+		if IsErrUniqueConstraint(err) {
+			return new, ErrUrlExists
+		} else {
+			db.sLog.Error("repository-url-AddUrl error", "msg_err", err)
+			return new, err
+		}
 	}
-	db.sLog.Info(new.Url + "success add target_url")
+	db.sLog.Info("add new target url", "target_url", r.Url)
 	return r, nil
 }
 
-func (db *UrlDB) DeleteUrl(ctx context.Context, id int) (old ModelUrl, err error) {
+func (db *UrlDB) DeleteUrl(ctx context.Context, id int64) (old ModelUrl, err error) {
 	query := `DELETE FROM target_url WHERE id = $1 RETURNING id, url, created_at;`
 	err = db.db.QueryRowContext(ctx, query, id).Scan(&old.ID, &old.Url, &old.CreateAt)
 	if err != nil {
@@ -63,6 +76,9 @@ func (db *UrlDB) DeleteUrl(ctx context.Context, id int) (old ModelUrl, err error
 		db.sLog.Error("repository-url-DeleteUrl error", "msg_err", err)
 		return old, err
 	}
+
+	db.sLog.Info("remove target url", "target_url", old.Url)
+
 	return old, nil
 }
 
@@ -88,4 +104,29 @@ func (db *UrlDB) GetAll(ctx context.Context) []ModelUrl {
 		db.sLog.Error("repository-url-GetAll error", "msg_err", err)
 	}
 	return result
+}
+
+// Repository Dummy digunkan hanya untuk test
+type NullRepositoryUrl struct{}
+
+func (e NullRepositoryUrl) AddUrl(ctx context.Context, new ModelUrl) (ModelUrl, error) {
+	return new, nil
+}
+
+func (e NullRepositoryUrl) DeleteUrl(ctx context.Context, id int64) (old ModelUrl, err error) {
+	return ModelUrl{ID: id}, nil
+}
+
+func (e NullRepositoryUrl) GetAll(ctx context.Context) []ModelUrl {
+	return []ModelUrl{}
+}
+
+func (e NullRepositoryUrl) WithCache() RespositoryUrl {
+	fmt.Println("Danger use Repository For DEBUG!!")
+	time.Sleep(time.Second * 3)
+	return &RepositoryWithCache{
+		mtx:   &sync.Mutex{},
+		cache: make(map[int64]ModelUrl, 50),
+		db:    e,
+	}
 }
