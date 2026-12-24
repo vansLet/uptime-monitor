@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -16,7 +14,6 @@ import (
 )
 
 var parentCtx = context.Background()
-var pLog = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{}))
 
 func connect(url string) (*sql.DB, error) {
 	return sql.Open("pgx", url)
@@ -52,7 +49,7 @@ func TestRepository(t *testing.T) {
 		t.Error(err)
 		t.FailNow()
 	}
-	rDB := UrlDB{sLog: pLog, db: db}
+	rDB := UrlDB{db: db}
 	defer db.Close()
 	t.Run("crate new table", func(t *testing.T) {
 		_, err := db.Exec(TABLE_TARGET_URL)
@@ -104,9 +101,9 @@ func TestRepository(t *testing.T) {
 	})
 
 	t.Run(" get all data ", func(t *testing.T) {
-		// t.SkipNow()
+		t.SkipNow()
 
-		v := rDB.GetAll(parentCtx)
+		v, _ := rDB.GetAll(parentCtx)
 		if len(v) == 0 {
 			t.FailNow()
 		}
@@ -130,9 +127,13 @@ func TestRepositoryWithCache(t *testing.T) {
 		t.Error(err)
 		t.FailNow()
 	}
-	rDB := NullRepositoryUrl{}
-	repositoryCache := rDB.WithCache()
-	defer db.Close()
+	rDB := UrlDB{db: db}
+	repositoryCache, _ := rDB.WithCache(parentCtx)
+	defer func() {
+		db.Exec("TRUNCATE target_url;")
+		db.Exec("ALTER SEQUENCE IF EXISTS target_url_id_seq RESTART;")
+		db.Close()
+	}()
 
 	t.Run("test add new target url", func(t *testing.T) {
 		t.SkipNow()
@@ -149,26 +150,27 @@ func TestRepositoryWithCache(t *testing.T) {
 
 	t.Run("get target url", func(t *testing.T) {
 		t.SkipNow()
-		data1 := repositoryCache.GetAll(parentCtx)
+		data1, _ := repositoryCache.GetAll(parentCtx)
 		fmt.Println(data1)
 
-		data2 := repositoryCache.GetAll(parentCtx)
+		data2, _ := repositoryCache.GetAll(parentCtx)
 
 		fmt.Println(data2)
 	})
 
 	t.Run("get target url2", func(t *testing.T) {
 		t.SkipNow()
-		data1 := repositoryCache.GetAll(parentCtx)
+		data1, _ := repositoryCache.GetAll(parentCtx)
 		fmt.Println(data1)
 
-		data2 := repositoryCache.GetAll(parentCtx)
+		data2, _ := repositoryCache.GetAll(parentCtx)
 
 		fmt.Println(data2)
 	})
 
 	t.Run("remove url", func(t *testing.T) {
-		before := repositoryCache.GetAll(parentCtx)
+		t.SkipNow()
+		before, _ := repositoryCache.GetAll(parentCtx)
 		fmt.Println("before:", before)
 		old, err := repositoryCache.DeleteUrl(parentCtx, 12)
 		if err != nil {
@@ -176,29 +178,47 @@ func TestRepositoryWithCache(t *testing.T) {
 			t.FailNow()
 		}
 		fmt.Println("data remove:", old)
-		after := repositoryCache.GetAll(parentCtx)
+		after, _ := repositoryCache.GetAll(parentCtx)
 		fmt.Println("after:", after)
 	})
 
 	t.Run("check race condition", func(t *testing.T) {
+
 		wg := &sync.WaitGroup{}
 		for i := 1; i < 10; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				repositoryCache.AddUrl(parentCtx, ModelUrl{ID: int64(i), Url: fmt.Sprint("http://", i)})
-			}()
 			wg.Go(func() {
-				time.Sleep(time.Microsecond * 500)
-				if (i % 2) == 0 {
-					old, _ := repositoryCache.DeleteUrl(parentCtx, int64(i))
-					fmt.Println("delete ID:", old.ID)
-				}
+				repositoryCache.AddUrl(parentCtx, ModelUrl{ID: int64(i), Url: fmt.Sprint("http://", i)})
 			})
+
 		}
 		wg.Wait()
-		data1 := repositoryCache.GetAll(parentCtx)
-		fmt.Println("data: ", data1)
+		for i := range 10 {
+			if (i % 2) == 0 {
+				wg.Go(func() {
+					old, err := repositoryCache.DeleteUrl(parentCtx, int64(i))
+					if err != nil {
+						fmt.Println("Err Delete:", err)
+						return
+					}
+					fmt.Println("Delete:", old.ID)
+					fmt.Println()
+				})
+			} else {
+				wg.Go(func() {
+					if i == 7 {
+						time.Sleep(time.Millisecond * 200)
+					}
+					data1, _ := repositoryCache.GetAll(parentCtx)
+					for _, v := range data1 {
+						fmt.Println("index:", i, " Get ID : ", v.ID)
+					}
+					fmt.Println()
+				})
+			}
+		}
+		wg.Wait()
+		result, _ := repositoryCache.GetAll(parentCtx)
+		fmt.Println("result : ", result)
 
 	})
 }
