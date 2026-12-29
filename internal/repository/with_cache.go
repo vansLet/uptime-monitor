@@ -6,9 +6,8 @@ import (
 )
 
 type RepositoryWithCache struct {
-	mtx         *sync.RWMutex
-	cache       map[int64]ModelUrl
-	ctxShutdown context.Context
+	mtx   *sync.RWMutex
+	cache map[int64]ModelUrl
 
 	db RepositoryUrl
 }
@@ -25,7 +24,7 @@ func NewCacheUrl(ctx context.Context, db RepositoryUrl) (*RepositoryWithCache, e
 		}
 		maps[v.ID] = v
 	}
-	return &RepositoryWithCache{ctxShutdown: ctx, mtx: &sync.RWMutex{}, db: db, cache: maps}, nil
+	return &RepositoryWithCache{mtx: &sync.RWMutex{}, db: db, cache: maps}, nil
 }
 
 func (rc *RepositoryWithCache) RepositoryUrl() RepositoryUrl {
@@ -82,8 +81,6 @@ func (rc *RepositoryWithCache) GetByID(ctx context.Context, id int64) (ModelUrl,
 	select {
 	case <-ctx.Done():
 		return ModelUrl{}, ctx.Err()
-	case <-rc.ctxShutdown.Done():
-		return ModelUrl{}, rc.ctxShutdown.Err()
 	default:
 		return rc.getUrl(id)
 	}
@@ -93,8 +90,6 @@ func (rc *RepositoryWithCache) GetAll(ctx context.Context) ([]ModelUrl, error) {
 	select {
 	case <-ctx.Done():
 		return []ModelUrl{}, ctx.Err()
-	case <-rc.ctxShutdown.Done():
-		return []ModelUrl{}, rc.ctxShutdown.Err()
 	default:
 		return rc.getFromCache(), nil
 	}
