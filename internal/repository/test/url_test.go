@@ -1,4 +1,4 @@
-package repository
+package test
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/vansLet/uptime-monitor/internal/repository"
 	"github.com/vansLet/uptime-monitor/internal/util"
 )
 
@@ -49,21 +50,15 @@ func TestRepository(t *testing.T) {
 		t.Error(err)
 		t.FailNow()
 	}
-	rDB := UrlDB{db: db}
+	rDB := repository.UrlDB{DB: db}
 	defer db.Close()
-	t.Run("crate new table", func(t *testing.T) {
-		_, err := db.Exec(TABLE_TARGET_URL)
-		if err != nil {
-			t.Errorf("gagal membuat table, msg_err: %v", err)
-			t.FailNow()
-		}
-	})
 
 	t.Run(" insert new data", func(t *testing.T) {
 		// t.SkipNow()
-		n, err := rDB.AddUrl(parentCtx, ModelUrl{Url: "http://google22"})
+
+		n, err := rDB.AddUrl(parentCtx, repository.ModelUrl{Url: "http://google22"})
 		if err != nil {
-			if errors.Is(err, ErrUrlExists) {
+			if errors.Is(err, repository.ErrInsertUrlExists) {
 				return
 			}
 			t.Errorf("failed insert new value, msg_err: %v", err)
@@ -111,7 +106,7 @@ func TestRepository(t *testing.T) {
 	})
 }
 
-var data_dum = []ModelUrl{
+var data_dum = []repository.ModelUrl{
 	{Url: "http:1"},
 	{Url: "http:2"},
 	{Url: "http:3"},
@@ -127,7 +122,7 @@ func TestRepositoryWithCache(t *testing.T) {
 		t.Error(err)
 		t.FailNow()
 	}
-	rDB := UrlDB{db: db}
+	rDB := repository.UrlDB{DB: db}
 	repositoryCache, _ := rDB.WithCache(parentCtx)
 	defer func() {
 		db.Exec("TRUNCATE target_url;")
@@ -187,7 +182,7 @@ func TestRepositoryWithCache(t *testing.T) {
 		wg := &sync.WaitGroup{}
 		for i := 1; i < 10; i++ {
 			wg.Go(func() {
-				repositoryCache.AddUrl(parentCtx, ModelUrl{ID: int64(i), Url: fmt.Sprint("http://", i)})
+				repositoryCache.AddUrl(parentCtx, repository.ModelUrl{ID: int64(i), Url: fmt.Sprint("http://", i)})
 			})
 
 		}

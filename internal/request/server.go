@@ -13,9 +13,9 @@ type SenderServer interface {
 }
 
 type ResultRespone struct {
-	Url     string        `json:"url"`
-	Code    int           `json:"code"`
-	Latensi time.Duration `json:"latensi"`
+	Url     string
+	Code    int
+	Latensi time.Duration
 }
 
 type RequestServer struct {

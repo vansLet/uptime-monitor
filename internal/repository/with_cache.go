@@ -6,9 +6,9 @@ import (
 )
 
 type RepositoryWithCache struct {
-	mtx        *sync.RWMutex
-	cache      map[int64]ModelUrl
-	counterVer int64
+	mtx         *sync.RWMutex
+	cache       map[int64]ModelUrl
+	ctxShutdown context.Context
 
 	db RepositoryUrl
 }
@@ -20,10 +20,12 @@ func NewCacheUrl(ctx context.Context, db RepositoryUrl) (*RepositoryWithCache, e
 	}
 	maps := make(map[int64]ModelUrl, len(d))
 	for _, v := range d {
+		if v.ID < 1 {
+			continue
+		}
 		maps[v.ID] = v
 	}
-
-	return &RepositoryWithCache{mtx: &sync.RWMutex{}, db: db, cache: maps, counterVer: 0}, nil
+	return &RepositoryWithCache{ctxShutdown: ctx, mtx: &sync.RWMutex{}, db: db, cache: maps}, nil
 }
 
 func (rc *RepositoryWithCache) RepositoryUrl() RepositoryUrl {
@@ -37,7 +39,6 @@ func (rc *RepositoryWithCache) AddUrl(ctx context.Context, new ModelUrl) (ModelU
 	}
 	rc.mtx.Lock()
 	rc.cache[result.ID] = result
-	rc.counterVer++
 	rc.mtx.Unlock()
 
 	return result, nil
@@ -50,59 +51,51 @@ func (rc *RepositoryWithCache) DeleteUrl(ctx context.Context, id int64) (old Mod
 	}
 	rc.mtx.Lock()
 	delete(rc.cache, old.ID)
-	rc.counterVer++
 	rc.mtx.Unlock()
 	return
 }
-
-func (rc *RepositoryWithCache) getFromCache() ([]ModelUrl, bool) {
+func (rc *RepositoryWithCache) getUrl(id int64) (ModelUrl, error) {
 	rc.mtx.RLock()
 	defer rc.mtx.RUnlock()
-	data := make([]ModelUrl, 0, 10)
+	v, ok := rc.cache[id]
+	if !ok {
+		return v, ErrUrlNotFound
+	}
+	return v, nil
+}
+
+func (rc *RepositoryWithCache) getFromCache() []ModelUrl {
+	rc.mtx.RLock()
+	defer rc.mtx.RUnlock()
+	data := make([]ModelUrl, 0, len(rc.cache))
 	for _, value := range rc.cache {
 		if value.ID < 1 {
 			continue
 		}
 		data = append(data, value)
 	}
-	if len(data) == 0 {
-		return data, false
-	}
-	return data, true
-
+	return data
 }
 
-func (rc *RepositoryWithCache) getVersionCounter() int64 {
-	rc.mtx.RLock()
-	defer rc.mtx.RUnlock()
-	return rc.counterVer
+func (rc *RepositoryWithCache) GetByID(ctx context.Context, id int64) (ModelUrl, error) {
+
+	select {
+	case <-ctx.Done():
+		return ModelUrl{}, ctx.Err()
+	case <-rc.ctxShutdown.Done():
+		return ModelUrl{}, rc.ctxShutdown.Err()
+	default:
+		return rc.getUrl(id)
+	}
 }
 
 func (rc *RepositoryWithCache) GetAll(ctx context.Context) ([]ModelUrl, error) {
-	snapshotVver := rc.getVersionCounter()
-	models, exists := rc.getFromCache()
-	if exists {
-		rc.mtx.Lock()
-		sameVer := (snapshotVver == rc.counterVer)
-		rc.mtx.Unlock()
-		if sameVer {
-			return models, nil
-		}
+	select {
+	case <-ctx.Done():
+		return []ModelUrl{}, ctx.Err()
+	case <-rc.ctxShutdown.Done():
+		return []ModelUrl{}, rc.ctxShutdown.Err()
+	default:
+		return rc.getFromCache(), nil
 	}
-	models, err := rc.db.GetAll(ctx)
-	if err != nil {
-		return models, err
-	}
-	if len(models) == 0 {
-		return models, nil
-	}
-	rc.mtx.Lock()
-	defer rc.mtx.Unlock()
-	for _, v := range models {
-		if v.ID < 1 {
-			continue
-		}
-		rc.cache[v.ID] = v
-	}
-	return models, nil
 }

@@ -7,16 +7,9 @@ import (
 	"fmt"
 	"sync"
 	"time"
-)
 
-const TABLE_TARGET_URL = `
-	CREATE TABLE IF NOT EXISTS target_url(
-		id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-		url TEXT NOT NULL,
-		created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-		UNIQUE (url)
-	);
-`
+	"github.com/jackc/pgx/v5"
+)
 
 type RepositoryUrl interface {
 	AddUrl(ctx context.Context, new ModelUrl) (ModelUrl, error)
@@ -24,10 +17,12 @@ type RepositoryUrl interface {
 	DeleteUrl(ctx context.Context, id int64) (old ModelUrl, err error)
 
 	GetAll(ctx context.Context) ([]ModelUrl, error)
+
+	GetByID(ctx context.Context, id int64) (ModelUrl, error)
 }
 
 type UrlDB struct {
-	db *sql.DB
+	DB *sql.DB
 }
 
 func (db *UrlDB) RepositoryUrl() RepositoryUrl {
@@ -47,21 +42,16 @@ func (db *UrlDB) AddUrl(ctx context.Context, new ModelUrl) (ModelUrl, error) {
 	r := ModelUrl{
 		Url: new.Url,
 	}
-
-	err := db.db.QueryRowContext(ctx, query, new.Url).Scan(&r.ID, &r.CreatedAt)
+	err := db.DB.QueryRowContext(ctx, query, new.Url).Scan(&r.ID, &r.CreatedAt)
 	if err != nil {
-		if IsErrUniqueConstraint(err) {
-			return new, ErrUrlExists
-		} else {
-			return new, err
-		}
+		return new, err
 	}
 	return r, nil
 }
 
 func (db *UrlDB) DeleteUrl(ctx context.Context, id int64) (old ModelUrl, err error) {
 	query := `DELETE FROM target_url WHERE id = $1 RETURNING id, url, created_at;`
-	err = db.db.QueryRowContext(ctx, query, id).Scan(&old.ID, &old.Url, &old.CreatedAt)
+	err = db.DB.QueryRowContext(ctx, query, id).Scan(&old.ID, &old.Url, &old.CreatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return old, ErrUrlNotFound
@@ -74,7 +64,7 @@ func (db *UrlDB) DeleteUrl(ctx context.Context, id int64) (old ModelUrl, err err
 func (db *UrlDB) GetAll(ctx context.Context) ([]ModelUrl, error) {
 	query := `SELECT id, url, created_at FROM target_url;`
 	result := make([]ModelUrl, 0, 10)
-	rows, err := db.db.QueryContext(ctx, query)
+	rows, err := db.DB.QueryContext(ctx, query)
 	if err != nil {
 		return result, err
 	}
@@ -84,7 +74,7 @@ func (db *UrlDB) GetAll(ctx context.Context) ([]ModelUrl, error) {
 	for rows.Next() {
 		err := rows.Scan(&dump.ID, &dump.Url, &dump.CreatedAt)
 		if err != nil {
-			break
+			return result, err
 		}
 		result = append(result, dump)
 	}
@@ -92,6 +82,20 @@ func (db *UrlDB) GetAll(ctx context.Context) ([]ModelUrl, error) {
 		return result, err
 	}
 	return result, nil
+}
+
+func (db *UrlDB) GetByID(ctx context.Context, id int64) (ModelUrl, error) {
+	query := `SELECT id, url, created_at FROM target_url WHERE id = $1;`
+	m := ModelUrl{}
+	err := db.DB.QueryRowContext(ctx, query, id).Scan(&m.ID, &m.Url, m.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return m, ErrUrlNotFound
+		} else {
+			return m, err
+		}
+	}
+	return m, nil
 }
 
 // Repository Dummy digunakan hanya untuk test
@@ -112,6 +116,10 @@ func (e NullRepositoryUrl) GetAll(ctx context.Context) ([]ModelUrl, error) {
 	time.Sleep(time.Microsecond * 100)
 
 	return []ModelUrl{}, nil
+}
+
+func (e NullRepositoryUrl) GetByID(ctx context.Context, id int64) (ModelUrl, error) {
+	return ModelUrl{ID: id}, nil
 }
 
 func (e NullRepositoryUrl) WithCache() RepositoryUrl {

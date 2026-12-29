@@ -17,7 +17,7 @@ func MapEnv(path string) (map[string]string, error) {
 		return m, err
 	}
 
-	bufIo := bufio.NewReader(file)
+	bufIO := bufio.NewReader(file)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second*10)
 	defer cancel()
 loop:
@@ -26,7 +26,7 @@ loop:
 		case <-ctx.Done():
 			return m, errors.New("prosessing set-env timeout")
 		default:
-			line, _, err := bufIo.ReadLine()
+			line, _, err := bufIO.ReadLine()
 			if err != nil {
 				if errors.Is(err, io.EOF) {
 					break loop
